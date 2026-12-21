@@ -81,9 +81,9 @@ def generate_interview_questions(role, experience_level):
 
 def evaluate_interview_answer(question, answer):
     prompt = f"""
-    You are a professional technical interviewer.
+    You are a professional technical interviewer conducting a mock interview.
 
-    Evaluate the candidate's answer.
+    Evaluate the candidate's answer objectively. Do not invent facts or pretend an incorrect answer is correct.
 
     Interview Question:
     {question}
@@ -95,15 +95,20 @@ def evaluate_interview_answer(question, answer):
     1. Technical correctness
     2. Clarity of explanation
     3. Completeness of the answer
+    4. Relevance to the question
+    5. Communication quality
 
     Give:
-    - A score out of 10
-    - Constructive feedback explaining strengths and areas to improve
+    - A whole-number score out of 10
+    - Constructive, concise feedback written in clear natural English (suitable to be read aloud) covering:
+      - What the candidate explained well
+      - Areas to improve
+      - Missing technical points (if any)
 
-    Return the result in this format:
+    Return the result in this exact format:
 
-    Score: <number out of 10>
-    Feedback: <detailed feedback>
+    Score: <integer>/10
+    Feedback: <constructive feedback including strengths, areas to improve, and missing technical points>
     """
 
     return _call_gemini(prompt)

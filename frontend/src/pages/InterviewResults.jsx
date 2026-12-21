@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import SpeechPlayerButton from '../components/SpeechPlayerButton.jsx'
+import { useSpeechSynthesis } from '../hooks/useSpeechSynthesis.js'
+import {
+  loadAudioSettings,
+  saveAudioSettings,
+} from '../utils/audioSettings.js'
 import {
   authFetch,
   clearAuthSession,
@@ -10,6 +16,24 @@ function InterviewResults() {
   const [resultsData, setResultsData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [audioSettings, setAudioSettings] = useState(() => loadAudioSettings())
+
+  const tts = useSpeechSynthesis({
+    muted: audioSettings.muted,
+    rate: audioSettings.speechRate,
+    voiceURI: audioSettings.voiceURI,
+  })
+
+  const toggleMute = useCallback(() => {
+    setAudioSettings((previous) => {
+      const next = { ...previous, muted: !previous.muted }
+      saveAudioSettings(next)
+      if (next.muted) {
+        tts.stop()
+      }
+      return next
+    })
+  }, [tts])
 
   useEffect(() => {
     const fetchResults = async () => {
@@ -61,6 +85,17 @@ function InterviewResults() {
     fetchResults()
   }, [])
 
+  const handlePlayFeedback = (item) => {
+    if (!item.feedback) return
+    const text = `Your score is ${item.score ?? 0} out of 10. ${item.feedback}`
+    tts.speak(text, { id: `result-feedback-${item.question_id}` })
+  }
+
+  const handleNavigate = (path) => {
+    tts.stop()
+    window.location.assign(path)
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-100">
@@ -74,7 +109,7 @@ function InterviewResults() {
   return (
     <div className="min-h-screen bg-slate-100">
       <header className="bg-white shadow-sm">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <div>
             <h1 className="text-2xl font-bold text-blue-600">IntervAI</h1>
             <p className="text-xs text-gray-500">
@@ -82,12 +117,28 @@ function InterviewResults() {
             </p>
           </div>
 
-          <a
-            href="/dashboard"
-            className="rounded-lg border border-gray-300 px-3.5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-          >
-            Back to Dashboard
-          </a>
+          <div className="flex items-center gap-2.5">
+            {tts.supported && (
+              <button
+                type="button"
+                onClick={toggleMute}
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                  audioSettings.muted
+                    ? 'border-red-200 bg-red-50 text-red-700'
+                    : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+                }`}
+              >
+                {audioSettings.muted ? 'Unmute Voice' : 'Mute Voice'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleNavigate('/dashboard')}
+              className="rounded-lg border border-gray-300 px-3.5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Back to Dashboard
+            </button>
+          </div>
         </div>
       </header>
 
@@ -101,12 +152,22 @@ function InterviewResults() {
         {resultsData && (
           <div className="space-y-6">
             <section className="rounded-2xl bg-white p-6 shadow-sm sm:p-8">
-              <h2 className="text-2xl font-semibold text-gray-800">
-                Interview Results
-              </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                {resultsData.role} &bull; {resultsData.experience_level}
-              </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-semibold text-gray-800">
+                    Interview Results
+                  </h2>
+                  <p className="mt-1 text-sm text-gray-500">
+                    {resultsData.role} &bull; {resultsData.experience_level}
+                  </p>
+                </div>
+
+                {resultsData.status && (
+                  <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold capitalize text-blue-700">
+                    {String(resultsData.status).replace('_', ' ')}
+                  </span>
+                )}
+              </div>
 
               <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="rounded-xl bg-slate-50 p-4 text-center">
@@ -161,9 +222,33 @@ function InterviewResults() {
                       </div>
 
                       <div className="rounded-lg bg-green-50 p-4">
-                        <p className="font-semibold text-green-800">
-                          Score: {item.score ?? '-'}/10
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-green-800">
+                            Score: {item.score ?? '-'}/10
+                          </p>
+                          {item.feedback && (
+                            <SpeechPlayerButton
+                              label="Listen"
+                              replayLabel="Replay"
+                              isActive={
+                                tts.activeId ===
+                                `result-feedback-${item.question_id}`
+                              }
+                              isSpeaking={tts.isSpeaking}
+                              isPaused={tts.isPaused}
+                              disabled={!tts.supported || audioSettings.muted}
+                              disabledTitle={
+                                !tts.supported
+                                  ? 'Text-to-speech is not supported in this browser'
+                                  : 'Unmute AI voice to replay feedback'
+                              }
+                              onPlay={() => handlePlayFeedback(item)}
+                              onPause={tts.pause}
+                              onResume={tts.resume}
+                              onStop={tts.stop}
+                            />
+                          )}
+                        </div>
                         {item.feedback && (
                           <p className="mt-2 whitespace-pre-wrap text-sm text-gray-700">
                             {item.feedback}
@@ -181,18 +266,20 @@ function InterviewResults() {
             </section>
 
             <div className="flex flex-col gap-3 sm:flex-row">
-              <a
-                href="/interview-answers"
+              <button
+                type="button"
+                onClick={() => handleNavigate('/interview-answers')}
                 className="flex-1 rounded-lg bg-blue-600 py-3 text-center text-sm font-semibold text-white hover:bg-blue-700"
               >
                 Continue Answering
-              </a>
-              <a
-                href="/interview-setup"
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('/interview-setup')}
                 className="flex-1 rounded-lg border border-gray-300 bg-white py-3 text-center text-sm font-semibold text-gray-700 hover:bg-gray-50"
               >
                 Start New Interview
-              </a>
+              </button>
             </div>
           </div>
         )}

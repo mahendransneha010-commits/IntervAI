@@ -30,7 +30,7 @@ class QuestionListView(generics.ListAPIView):
         return Question.objects.filter(
             session__id=session_id,
             session__user=self.request.user
-        )
+        ).order_by('order', 'id')
 class QuestionCreateView(generics.CreateAPIView):
 
     serializer_class = QuestionSerializer
@@ -63,7 +63,13 @@ class AnswerCreateView(generics.CreateAPIView):
             session__user=self.request.user
         )
 
-        serializer.save(question=question)
+        answer, _ = Answer.objects.update_or_create(
+            question=question,
+            defaults={
+                'answer_text': serializer.validated_data['answer_text'],
+            },
+        )
+        serializer.instance = answer
 class AnswerListView(generics.ListAPIView):
 
     serializer_class = AnswerSerializer

@@ -140,13 +140,45 @@ class EvaluateAnswerView(APIView):
             session=session,
         )
 
-        answer_text = request.data.get("answer_text")
+        raw_answer = request.data.get("answer_text")
+
+        if not isinstance(raw_answer, str):
+            return Response(
+                {"error": "Answer text must be a valid text string."},
+                status=400,
+            )
+
+        answer_text = raw_answer.strip()
 
         if not answer_text:
             return Response(
-                {"error": "Answer text is required"},
+                {"error": "Answer text is required."},
                 status=400,
             )
+
+        if len(answer_text) > 10000:
+            return Response(
+                {"error": "Answer text is too long (maximum 10,000 characters)."},
+                status=400,
+            )
+
+        force_reevaluate = bool(request.data.get("force_reevaluate", False))
+        existing_answer = Answer.objects.filter(question=question).first()
+        if (
+            existing_answer
+            and not force_reevaluate
+            and existing_answer.score is not None
+            and (existing_answer.answer_text or "").strip() == answer_text
+        ):
+            return Response({
+                "question_id": question.id,
+                "answer_id": existing_answer.id,
+                "answer": existing_answer.answer_text,
+                "score": existing_answer.score,
+                "feedback": existing_answer.feedback,
+                "session_status": session.status,
+                "duplicate_prevented": True,
+            })
 
         try:
             evaluation = evaluate_interview_answer(
@@ -163,7 +195,7 @@ class EvaluateAnswerView(APIView):
             )
 
         score_match = re.search(
-            r"Score\s*:\s*(\d+)\s*/\s*10",
+            r"Score\s*:\s*(\d+(?:\.\d+)?)\s*(?:/\s*10|out\s+of\s+10)",
             evaluation,
             re.IGNORECASE,
         )
@@ -180,17 +212,42 @@ class EvaluateAnswerView(APIView):
                 status=502,
             )
 
-        score = int(score_match.group(1))
+        raw_score = round(float(score_match.group(1)))
+        score = max(0, min(10, int(raw_score)))
         feedback = feedback_match.group(1).strip()
 
-        answer, created = Answer.objects.update_or_create(
-            question=question,
-            defaults={
-                "answer_text": answer_text,
-                "score": score,
-                "feedback": feedback,
-            },
-        )
+        if not feedback:
+            return Response(
+                {"error": "Gemini returned empty feedback. Please try again."},
+                status=502,
+            )
+
+        with transaction.atomic():
+            answer, _ = Answer.objects.update_or_create(
+                question=question,
+                defaults={
+                    "answer_text": answer_text,
+                    "score": score,
+                    "feedback": feedback,
+                },
+            )
+
+            total_questions = session.questions.count()
+            answered_questions = Answer.objects.filter(
+                question__session=session,
+                score__isnull=False,
+            ).count()
+
+            if total_questions > 0 and answered_questions >= total_questions:
+                new_status = "completed"
+            elif answered_questions > 0:
+                new_status = "in_progress"
+            else:
+                new_status = session.status
+
+            if session.status != new_status:
+                session.status = new_status
+                session.save(update_fields=["status"])
 
         return Response({
             "question_id": question.id,
@@ -198,6 +255,8 @@ class EvaluateAnswerView(APIView):
             "answer": answer.answer_text,
             "score": answer.score,
             "feedback": answer.feedback,
+            "session_status": session.status,
+            "duplicate_prevented": False,
         })
 
 
@@ -229,6 +288,7 @@ class InterviewResultView(APIView):
 
             results.append({
                 "question_id": question.id,
+                "order": question.order,
                 "question": question.question_text,
                 "answer": answer.answer_text if answer else None,
                 "score": answer.score if answer else None,
@@ -244,6 +304,7 @@ class InterviewResultView(APIView):
             "session_id": session.id,
             "role": session.role,
             "experience_level": session.experience_level,
+            "status": session.status,
             "total_questions": len(results),
             "evaluated_answers": len(scores),
             "average_score": average_score,
